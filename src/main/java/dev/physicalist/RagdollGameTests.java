@@ -1,5 +1,6 @@
 package dev.physicalist;
 import dev.physicalist.nativecore.NativeWorlds;
+import java.util.*;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.*;
 import net.minecraft.world.entity.EntityType;
@@ -189,6 +190,28 @@ public final class RagdollGameTests {
    h.assertTrue(dolls.stream().anyMatch(d->d.mobType()==EntityType.ZOMBIE),"Ragdoll is not of the zombie");
    for(var d:dolls)d.discard();h.succeed();
   }finally{PhysicalistConfig.RAGDOLL_ON_DEATH.set(was);}
+ }
+
+ /**
+  * Every mob rigged from its model falls and lies with its limbs still at their joints: no limb pulled away from the
+  * body (stretched) once it settles.
+  */
+ @GameTest(template="empty",timeoutTicks=400) public static void measuredRigsHoldTogether(GameTestHelper h){
+  if(!NativeWorlds.enabled()){h.succeed();return;}var level=h.getLevel();var floor=floor(h,400,6);List<String> bad=new ArrayList<>();
+  var log=org.slf4j.LoggerFactory.getLogger("Physicalist");
+  for(String id:PlayerRagdollEntity.Rig.measured()){
+   var type=net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.get(net.minecraft.resources.ResourceLocation.parse(id));
+   if(!(type.create(level) instanceof net.minecraft.world.entity.LivingEntity mob))continue;
+   mob.moveTo(Vec3.atBottomCenterOf(floor.above(2)));var doll=PhysicalistContent.PLAYER_RAGDOLL.get().create(level);doll.initialize(mob);level.addFreshEntity(doll);
+   try{double[] start=new double[6],worst=new double[6];for(int i=0;i<6;i++)if(i!=1)start[i]=doll.gripStrain(i)[2];
+    for(int t=0;t<60;t++){doll.tick();NativeWorlds.flush(level);if(t>10)for(int i=0;i<6;i++)if(i!=1)worst[i]=Math.max(worst[i],doll.gripStrain(i)[2]);}
+    double max=0;int at=0;for(int i=0;i<6;i++)if(worst[i]>max){max=worst[i];at=i;}
+    var rig=doll.rig();double size=Math.max(rig.half()[1].x,Math.max(rig.half()[1].y,rig.half()[1].z));
+    log.info("Rig {}: worst joint gap {} at part {} (start {}), body half {}",id,String.format("%.3f",max),at,String.format("%.3f",start[at]),String.format("%.2f",size));
+    if(start[at]>.01||max>Math.max(.06,size*.15))bad.add(id+" part "+at+" gap "+String.format("%.3f",max)+" start "+String.format("%.3f",start[at]));
+   }finally{doll.discard();}
+  }
+  h.assertTrue(bad.isEmpty(),"Stretched ragdolls: "+bad);h.succeed();
  }
 
  /** Small and big slimes, baby and grown villagers make ragdolls of their own size; a slime lies on the ground. */

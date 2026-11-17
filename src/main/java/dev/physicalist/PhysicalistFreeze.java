@@ -5,7 +5,8 @@ import net.minecraft.world.entity.Entity;
 /**
  * Bodies frozen in place with the wand (left click while holding one). A frozen rigid body stays put as a fixed
  * obstacle that everything still collides with; on a ragdoll only the part that was held is frozen, so the rest of the
- * body hangs from it. Grabbing it with the wand again unfreezes it. Stored in the entity's persistent data, so it
+ * body hangs from it, and several parts can be frozen one after another. Grabbing a frozen part with the wand again
+ * unfreezes that part only (a rigid body whole). Stored in the entity's persistent data, so it
  * survives saving.
  */
 public final class PhysicalistFreeze {
@@ -30,6 +31,17 @@ public final class PhysicalistFreeze {
         entity.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
         var body = PhysicalistBodies.find(entity);
         if (body != null && !(entity instanceof PlayerRagdollEntity)) body.setAngularVelocity(net.minecraft.world.phys.Vec3.ZERO);
+    }
+
+    /**
+     * Lets one part of a ragdoll move again and keeps the others frozen, so a body pinned by several limbs can be
+     * taken by another limb and stay pinned. Any other body is unfrozen whole.
+     */
+    public static void unfreeze(Entity entity, int part) {
+        if (!(entity instanceof PlayerRagdollEntity) || part < 0 || part > 5) { unfreeze(entity); return; }
+        var data = entity.getPersistentData();
+        int left = data.getInt(PARTS) & ~(1 << part);
+        if (left == 0) data.remove(PARTS); else data.putInt(PARTS, left);
     }
 
     /** Lets every frozen part of the entity move again. */

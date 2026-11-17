@@ -20,7 +20,7 @@ public final class PlayerRagdollEntity extends Entity implements PhysicalistBody
   * legs. Every limb hangs off the torso; twist turns a limb about its own (local y) axis, swing is the cone.
   * Upright rigs also have anatomical ranges ({@link #range}), which replace the symmetric cone.
   */
- public record Rig(Vec3[] half,Vec3[] center,double[] mass,Vec3[] torsoAnchor,Vec3[] limbAnchor,double[] twist,double[] swing,boolean upright){
+ public record Rig(Vec3[] half,Vec3[] center,double[] mass,Vec3[] torsoAnchor,Vec3[] limbAnchor,double[] twist,double[] swing,boolean upright,boolean fitted,boolean folded){
   private static Vec3 v(double x,double y,double z){return new Vec3(x,y,z);}
   /**
    * Anatomical joint range of a part relative to the torso, in radians, or null for the symmetric cone: {twist min,
@@ -33,24 +33,145 @@ public final class PlayerRagdollEntity extends Entity implements PhysicalistBody
   public double[] range(int part){
    if(!upright||part==1)return null;
    if(part==0)return new double[]{-1.2,1.2,-.8,1.0,-.6,.6};
+   if(folded&&part<4)return FOLDED;
    double side=Math.signum(torsoAnchor[part].x);boolean arm=part<4;
    double out=arm?2.9:.8,in=arm?.3:.3;double lo=side>0?-in:-out,hi=side>0?out:in;
    return arm?new double[]{-1.0,1.0,-3.0,.9,lo,hi}:new double[]{-.5,.5,-2.0,.45,lo,hi};
   }
   /** A broken bone: the limb flops about loosely, held on only by the flesh. */
   public static final double[] BROKEN={-2.6,2.6,-3.0,3.0,-3.0,3.0};
-  public static final Rig PLAYER=new Rig(
-   new Vec3[]{v(.25,.25,.25),v(.25,.375,.125),v(.125,.375,.125),v(.125,.375,.125),v(.125,.375,.125),v(.125,.375,.125)},
-   new Vec3[]{v(0,1.78,0),v(0,1.125,0),v(-.4,1.125,0),v(.4,1.125,0),v(-.14,.345,0),v(.14,.345,0)},new double[]{1.5,4,1,1,1,1},
-   new Vec3[]{v(0,.375,0),Vec3.ZERO,v(-.25,.3,0),v(.25,.3,0),v(-.14,-.375,0),v(.14,-.375,0)},
-   new Vec3[]{v(0,-.28,0),Vec3.ZERO,v(.15,.3,0),v(-.15,.3,0),v(0,.405,0),v(0,.405,0)},
-   new double[]{.9,0,.9,.9,.5,.5},new double[]{1.13,0,2.53,2.53,1.4,1.4},true);
+  private static final double[] TWIST={.9,0,.9,.9,.5,.5},SWING={1.13,0,2.53,2.53,1.4,1.4};
+  /**
+   * An upright body as its entity model lays it out, in model pixels (y down, feet at y=24, the +x arm and leg only):
+   * boxes {min x,y,z, max x,y,z} and the model's own pivots of the neck, shoulder and hip, where the joints go.
+   */
+  record Shape(double[] head,double[] neck,double[] body,double[] arm,double[] shoulder,double[] leg,double[] hip,boolean folded){
+   Shape(double[] head,double[] neck,double[] body,double[] arm,double[] shoulder,double[] leg,double[] hip){this(head,neck,body,arm,shoulder,leg,hip,false);}
+  }
+  static final Shape HUMANOID=new Shape(new double[]{-4,-8,-4,4,0,4},new double[]{0,0,0},new double[]{-4,0,-2,4,12,2},new double[]{4,0,-2,8,12,2},new double[]{5,2,0},new double[]{-.1,12,-2,3.9,24,2},new double[]{1.9,12,0});
+  static final Shape PIGLIN=new Shape(new double[]{-5,-8,-4,5,0,4},HUMANOID.neck,HUMANOID.body,HUMANOID.arm,HUMANOID.shoulder,HUMANOID.leg,HUMANOID.hip);
+  static final Shape SKELETON=new Shape(HUMANOID.head,HUMANOID.neck,HUMANOID.body,new double[]{4,0,-1,6,12,1},new double[]{5,2,0},new double[]{1,12,-1,3,24,1},new double[]{2,12,0});
+  /**
+   * Villagers, witches, traders: a tall head, a deep body, and the arms folded across the chest as the model holds them.
+   * The folded arms stay one block in front of the chest: each half is a box held fast at the chest.
+   */
+  static final Shape VILLAGER=new Shape(new double[]{-4,-10,-4,4,0,4},new double[]{0,0,0},new double[]{-4,0,-3,4,12,3},new double[]{.15,.2,-6.55,8,8.75,-3.3},new double[]{4,1,-3},new double[]{0,12,-2,4,24,2},new double[]{2,12,0},true);
+  /** Illagers and zombie villagers: a villager with separate arms. */
+  static final Shape ILLAGER=new Shape(VILLAGER.head,VILLAGER.neck,VILLAGER.body,HUMANOID.arm,HUMANOID.shoulder,VILLAGER.leg,VILLAGER.hip);
+  /** Folded arms barely move against the chest. */
+  static final double[] FOLDED={-.05,.05,-.05,.05,-.05,.05};
+  static final Shape IRON_GOLEM=new Shape(new double[]{-4,-19,-7.5,4,-9,.5},new double[]{0,-9,-2},new double[]{-9,-9,-6,9,8,5},new double[]{9,-9.5,-3,13,20.5,3},new double[]{10,-7,0},new double[]{1.5,8,-3,7.5,24,2},new double[]{5,11,0});
+  static final Shape ENDERMAN=new Shape(new double[]{-4,-21,-4,4,-13,4},new double[]{0,-13,0},new double[]{-4,-14,-2,4,-2,2},new double[]{4,-14,-1,6,16,1},new double[]{5,-12,0},new double[]{1,-5,-1,3,25,1},new double[]{2,-5,0});
+  private record Kind(Shape shape,double height){}
+  /** Vanilla upright mobs: their model's shape and the height of an adult (babies and big variants scale from it). */
+  private static final Map<String,Kind> KINDS=new HashMap<>();
+  static{
+   // Giants and wither skeletons are the same models drawn bigger (by 6 and 1.2): their height over that factor.
+   for(String id:List.of("zombie","husk","drowned"))KINDS.put("minecraft:"+id,new Kind(HUMANOID,1.95));KINDS.put("minecraft:giant",new Kind(HUMANOID,2));
+   for(String id:List.of("piglin","piglin_brute","zombified_piglin"))KINDS.put("minecraft:"+id,new Kind(PIGLIN,1.95));
+   for(String id:List.of("skeleton","stray","bogged"))KINDS.put("minecraft:"+id,new Kind(SKELETON,1.99));KINDS.put("minecraft:wither_skeleton",new Kind(SKELETON,2));
+   for(String id:List.of("villager","witch","wandering_trader"))KINDS.put("minecraft:"+id,new Kind(VILLAGER,1.95));
+   for(String id:List.of("pillager","vindicator","evoker","illusioner","zombie_villager"))KINDS.put("minecraft:"+id,new Kind(ILLAGER,1.95));
+   KINDS.put("minecraft:iron_golem",new Kind(IRON_GOLEM,2.7));KINDS.put("minecraft:enderman",new Kind(ENDERMAN,2.9));
+  }
+  private static Vec3 model(double x,double y,double z,double s){return new Vec3(x/16*s,(24-y)/16*s,-z/16*s);}
+  private static Vec3 centre(double[] b,double s){return model((b[0]+b[3])/2,(b[1]+b[4])/2,(b[2]+b[5])/2,s);}
+  private static Vec3 halfOf(double[] b,double s){return v(Math.abs(b[3]-b[0])/32*s,Math.abs(b[4]-b[1])/32*s,Math.abs(b[5]-b[2])/32*s);}
+  private static Vec3 mirror(Vec3 p){return v(-p.x,p.y,p.z);}
+  /**
+   * The rig of an upright model at scale s: every box where the model draws it and every joint at the model's own
+   * pivot, so a limb turns where the model's limb turns. Arms stand just clear of the body, legs just clear of each
+   * other and of the body above them, or the boxes would hold each other up at rest; the head sits just above the neck.
+   */
+  static Rig shaped(Shape m,double s,double mass){
+   Vec3 torso=centre(m.body,s),torsoHalf=halfOf(m.body,s);
+   Vec3 head=centre(m.head,s).add(0,.03*s,0),headHalf=halfOf(m.head,s);
+   Vec3 arm=centre(m.arm,s),armHalf=halfOf(m.arm,s);double clear=torsoHalf.x+.025*s-(arm.x-armHalf.x);if(clear>0&&!m.folded)arm=arm.add(clear,0,0);
+   Vec3 leg=centre(m.leg,s),legHalf=halfOf(m.leg,s);double apart=.015*s-(leg.x-legHalf.x);if(apart>0)leg=leg.add(apart,0,0);
+   double top=Math.min(leg.y+legHalf.y,torso.y-torsoHalf.y-.03*s),bottom=leg.y-legHalf.y;if(top-bottom<legHalf.y)top=bottom+legHalf.y;leg=v(leg.x,(top+bottom)/2,leg.z);legHalf=v(legHalf.x,(top-bottom)/2,legHalf.z);
+   Vec3 neck=model(m.neck[0],m.neck[1],m.neck[2],s),shoulder=model(m.shoulder[0],m.shoulder[1],m.shoulder[2],s),hip=model(m.hip[0],m.hip[1],m.hip[2],s);
+   shoulder=v(shoulder.x,Math.min(shoulder.y,arm.y+armHalf.y),shoulder.z);hip=v(hip.x,Math.min(hip.y,top),hip.z);
+   Vec3[] half={headHalf,torsoHalf,armHalf,armHalf,legHalf,legHalf},center={head,torso,mirror(arm),arm,mirror(leg),leg};
+   Vec3[] joint={neck,Vec3.ZERO,mirror(shoulder),shoulder,mirror(hip),hip},torsoAnchor=new Vec3[6],limbAnchor=new Vec3[6];
+   for(int i=0;i<6;i++){torsoAnchor[i]=i==1?Vec3.ZERO:joint[i].subtract(torso);limbAnchor[i]=i==1?Vec3.ZERO:joint[i].subtract(center[i]);}
+   double[] masses={1.5,4,1,1,1,1};for(int i=0;i<6;i++)masses[i]*=mass;
+   return new Rig(half,center,masses,torsoAnchor,limbAnchor,TWIST,SWING,true,true,m.folded);
+  }
+  public static final Rig PLAYER=shaped(HUMANOID,1,1);
   /** Upright mobs (zombies, villagers, golems): the player layout stretched to the mob's box. */
   static Rig humanoid(double width,double height){
    double sx=width/.6,sy=height/1.8,mass=Math.clamp(sx*sx*sy,.15,12);Vec3 scale=v(sx,sy,sx);
    Vec3[][] parts={PLAYER.half,PLAYER.center,PLAYER.torsoAnchor,PLAYER.limbAnchor};Vec3[][] out=new Vec3[4][6];
    for(int k=0;k<4;k++)for(int i=0;i<6;i++)out[k][i]=parts[k][i].multiply(scale);
-   double[] masses=PLAYER.mass.clone();for(int i=0;i<6;i++)masses[i]*=mass;return new Rig(out[0],out[1],masses,out[2],out[3],PLAYER.twist,PLAYER.swing,true);
+   double[] masses=PLAYER.mass.clone();for(int i=0;i<6;i++)masses[i]*=mass;return new Rig(out[0],out[1],masses,out[2],out[3],PLAYER.twist,PLAYER.swing,true,false,false);
+  }
+  static final double[] QUAD_TWIST={.6,0,.3,.3,.3,.3},QUAD_SWING={.8,0,1.1,1.1,1.1,1.1};
+  private record Beast(double height,double scale,double[] shape){}
+  /**
+   * Vanilla animals measured from their models (the rest frame at render scale 1, feet at y=0, facing +z): head box,
+   * neck joint, body box, then for the -x and +x front legs and the -x and +x hind legs a box and its hip joint. Boxes
+   * are {min x,y,z, max x,y,z}. Joints are the model's own pivots, or the top of the leg where the model hangs a leg off
+   * a pivot beside it. Height is the adult's box, scale what its renderer draws it at.
+   */
+  private static final Map<String,Beast> BEASTS=new HashMap<>();
+  private static void animal(String id,double height,double scale,double[] shape){BEASTS.put("minecraft:"+id,new Beast(height,scale,shape));}
+  static{
+   animal("cow",1.4,1,new double[]{-0.3125,1.001,0.5,0.3125,1.5635,0.875,0,1.251,0.5,-0.375,0.6885,-0.625,0.375,1.376,0.5,-0.375,0.001,0.25,-0.125,0.751,0.5,-0.25,0.751,0.375,0.125,0.001,0.25,0.375,0.751,0.5,0.25,0.751,0.375,-0.375,0.001,-0.5625,-0.125,0.751,-0.3125,-0.25,0.751,-0.4375,0.125,0.001,-0.5625,0.375,0.751,-0.3125,0.25,0.751,-0.4375});
+   BEASTS.put("minecraft:mooshroom",BEASTS.get("minecraft:cow"));
+   animal("pig",0.9,1,new double[]{-0.25,0.501,0.375,0.25,1.001,0.9375,0,0.751,0.375,-0.3125,0.376,-0.5,0.3125,0.876,0.5,-0.3125,0.001,0.1875,-0.0625,0.376,0.4375,-0.1875,0.376,0.3125,0.0625,0.001,0.1875,0.3125,0.376,0.4375,0.1875,0.376,0.3125,-0.3125,0.001,-0.5625,-0.0625,0.376,-0.3125,-0.1875,0.376,-0.4375,0.0625,0.001,-0.5625,0.3125,0.376,-0.3125,0.1875,0.376,-0.4375});
+   animal("sheep",1.3,1,new double[]{-0.1875,1.001,0.375,0.1875,1.376,0.875,0,1.126,0.5,-0.25,0.751,-0.5,0.25,1.126,0.5,-0.3125,0.001,0.1875,-0.0625,0.751,0.4375,-0.1875,0.751,0.3125,0.0625,0.001,0.1875,0.3125,0.751,0.4375,0.1875,0.751,0.3125,-0.3125,0.001,-0.5625,-0.0625,0.751,-0.3125,-0.1875,0.751,-0.4375,0.0625,0.001,-0.5625,0.3125,0.751,-0.3125,0.1875,0.751,-0.4375});
+   animal("polar_bear",1.4,1.2,new double[]{-0.2813,0.626,0.75,0.2813,1.126,1.375,0,0.876,1,-0.4375,0.501,-0.8125,0.4375,1.1885,0.8125,-0.3438,0.001,0.25,-0.0938,0.626,0.625,-0.2188,0.626,0.5,0.0938,0.001,0.25,0.3438,0.626,0.625,0.2188,0.626,0.5,-0.4063,0.001,-0.75,-0.1563,0.626,-0.25,-0.2813,0.626,-0.375,0.1563,0.001,-0.75,0.4063,0.626,-0.25,0.2813,0.626,-0.375});
+   animal("panda",1.25,1,new double[]{-0.5313,0.4697,0.75,0.5313,1.2823,1.4375,0,0.7822,1.0625,-0.5937,0.4697,-0.8125,0.5937,1.2822,0.8125,-0.5313,0.001,0.375,-0.1563,0.5635,0.75,-0.3438,0.5635,0.5625,0.1563,0.001,0.375,0.5313,0.5635,0.75,0.3438,0.5635,0.5625,-0.5313,0.001,-0.75,-0.1563,0.5635,-0.375,-0.3438,0.5635,-0.5625,0.1563,0.001,-0.75,0.5313,0.5635,-0.375,0.3438,0.5635,-0.5625});
+   animal("goat",1.3,1,new double[]{-0.3125,0.376,0.2747,0.375,1.626,0.9916,0.0625,0.626,0.2747,-0.3125,0.251,-0.5625,0.375,1.126,0.5,-0.1875,0.001,0.1875,0,0.626,0.375,-0.1875,0.626,0.375,0.0625,0.001,0.1875,0.25,0.626,0.375,0.0625,0.626,0.375,-0.1875,0.001,-0.4375,0,0.376,-0.25,-0.0938,0.376,-0.3438,0.0625,0.001,-0.4375,0.25,0.376,-0.25,0.1563,0.376,-0.3438});
+   double[] horse={-0.1937,0.8637,0.2143,0.1937,2.1109,1.4726,0,1.251,0.75,-0.3125,0.6885,-0.625,0.3125,1.3135,0.75,-0.3125,0.0016,0.6187,-0.0625,0.6891,0.8687,-0.25,0.626,0.75,0.0625,0.0016,0.6187,0.3125,0.6891,0.8687,0.25,0.626,0.75,-0.3125,0.0016,-0.625,-0.0625,0.6891,-0.375,-0.25,0.626,-0.4375,0.0625,0.0016,-0.625,0.3125,0.6891,-0.375,0.25,0.626,-0.4375};
+   for(String id:List.of("horse","skeleton_horse","zombie_horse"))animal(id,1.6,1.1,horse);
+   double[] donkey=horse.clone();donkey[0]=-0.2521;donkey[3]=0.2521;donkey[4]=2.2719;animal("donkey",1.5,.87,donkey);animal("mule",1.6,.92,donkey);
+   double[] llama={-0.25,0.9385,0.375,0.25,2.251,1,0,1.0635,0.375,-0.375,0.751,-0.625,0.375,1.376,0.5,-0.3438,0.001,0.1875,-0.0938,0.876,0.4375,-0.2188,0.876,0.3125,0.0938,0.001,0.1875,0.3438,0.876,0.4375,0.2188,0.876,0.3125,-0.3438,0.001,-0.5,-0.0938,0.876,-0.25,-0.2188,0.876,-0.375,0.0938,0.001,-0.5,0.3438,0.876,-0.25,0.2188,0.876,-0.375};
+   animal("llama",1.87,1,llama);animal("trader_llama",1.87,1,llama);
+   animal("wolf",0.85,1,new double[]{-0.1875,0.4697,0.3125,0.1875,0.9697,0.75,-0.0625,0.6572,0.4375,-0.25,0.4385,-0.5625,0.25,0.876,0.375,-0.1563,0.001,0.1875,-0.0313,0.501,0.3125,-0.1563,0.501,0.25,0.0313,0.001,0.1875,0.1563,0.501,0.3125,0.0313,0.501,0.25,-0.1563,0.001,-0.5,-0.0313,0.501,-0.375,-0.1563,0.501,-0.4375,0.0313,0.001,-0.5,0.1563,0.501,-0.375,0.0313,0.501,-0.4375});
+   animal("fox",0.7,1,new double[]{-0.25,0.2191,0.125,0.25,0.7197,0.6875,-0.0625,0.4697,0.1875,-0.1875,0.2822,-0.5624,0.1875,0.6572,0.1251,-0.1875,0.001,-0.0625,-0.0625,0.376,0.0625,-0.125,0.376,0,0.0625,0.001,-0.0625,0.1875,0.376,0.0625,0.125,0.376,0,-0.1875,0.001,-0.5,-0.0625,0.376,-0.375,-0.125,0.376,-0.4375,0.0625,0.001,-0.5,0.1875,0.376,-0.375,0.125,0.376,-0.4375});
+   double[] cat={-0.1563,0.4385,0.4375,0.1563,0.751,0.8125,0,0.5635,0.5625,-0.125,0.251,-0.5625,0.125,0.626,0.4375,-0.1375,-0.0053,0.1875,-0.0125,0.6197,0.3125,-0.075,0.6197,0.3125,0.0125,-0.0053,0.1875,0.1375,0.6197,0.3125,0.075,0.6197,0.3125,-0.1312,0.001,-0.5,-0.0063,0.376,-0.375,-0.0688,0.376,-0.375,0.0063,0.001,-0.5,0.1312,0.376,-0.375,0.0688,0.376,-0.375};
+   animal("ocelot",0.7,1,cat);animal("cat",0.7,.8,cat);
+   animal("chicken",0.7,1,new double[]{-0.125,0.5635,0.1875,0.125,0.9385,0.375,0,0.5635,0.25,-0.1875,0.3135,-0.25,0.1875,0.6885,0.25,-0.25,0.4385,-0.1875,-0.1875,0.6885,0.1875,-0.25,0.6885,0,0.1875,0.4385,-0.1875,0.25,0.6885,0.1875,0.25,0.6885,0,-0.1875,0.001,-0.0625,0,0.3135,0.125,-0.125,0.3135,-0.0625,0,0.001,-0.0625,0.1875,0.3135,0.125,0.0625,0.3135,-0.0625});
+   animal("rabbit",0.5,1,new double[]{-0.1563,0.501,0.0625,0.1563,0.751,0.375,0,0.501,0.0625,-0.1875,0.1373,-0.5428,0.1875,0.6447,0.1514,-0.25,-0.0032,0.0009,-0.125,0.4494,0.2,-0.1875,0.4385,0.0625,0.125,-0.0032,0.0009,0.25,0.4494,0.2,0.1875,0.4385,0.0625,-0.25,0.001,-0.5249,-0.125,0.4072,0,-0.1875,0.4072,-0.2313,0.125,0.001,-0.5249,0.25,0.4072,0,0.1875,0.4072,-0.2313});
+   double[] hoglin={-0.7024,0.3458,0.6064,0.7024,1.4965,1.7032,0,1.376,0.75,-0.5,0.626,-0.8125,0.5,1.501,0.8125,-0.4375,0.001,0.3438,-0.0625,0.876,0.7188,-0.25,0.876,0.5313,0.0625,0.001,0.3438,0.4375,0.876,0.7188,0.25,0.876,0.5313,-0.4688,0.001,-0.7813,-0.1563,0.6885,-0.4688,-0.3125,0.6885,-0.625,0.1563,0.001,-0.7813,0.4688,0.6885,-0.4688,0.3125,0.6885,-0.625};
+   animal("hoglin",1.4,1,hoglin);animal("zoglin",1.4,1,hoglin);
+   animal("ravager",2.2,1,new double[]{-0.625,0.8135,-0.3438,0.625,2.3221,2.0551,0,1.9385,-0.3438,-0.4375,1.001,-1.3125,0.4375,2.251,0.5,-0.75,0.001,0.0625,-0.25,2.3135,0.5625,-0.5,2.3135,0.3125,0.25,0.001,0.0625,0.75,2.3135,0.5625,0.5,2.3135,0.3125,-0.75,0.001,-1.375,-0.25,2.3135,-0.875,-0.5,2.3135,-1.125,0.25,0.001,-1.375,0.75,2.3135,-0.875,0.5,2.3135,-1.125});
+   animal("camel",2.375,1,new double[]{-0.3125,1.376,0.375,0.3125,2.751,1.9375,0,1.4385,0.625,-0.4688,1.251,-0.8125,0.4688,2.001,0.875,-0.4625,0.001,0.5,-0.15,1.3135,0.8125,-0.3063,1.3135,0.6563,0.15,0.001,0.5,0.4625,1.3135,0.8125,0.3063,1.3135,0.6563,-0.4625,0.001,-0.75,-0.15,1.3135,-0.4375,-0.3063,1.3135,-0.5938,0.15,0.001,-0.75,0.4625,1.3135,-0.4375,0.3063,1.3135,-0.5938});
+   animal("turtle",0.4,1,new double[]{-0.1875,0.0635,0.4375,0.1875,0.376,0.8125,0,0.3135,0.625,-0.5937,0.001,-0.8125,0.5937,0.5635,0.4375,-1.125,0.126,0.0625,-0.3125,0.1885,0.375,-0.3125,0.1885,0.25,0.3125,0.126,0.0625,1.125,0.1885,0.375,0.3125,0.1885,0.25,-0.3438,0.0635,-1.3125,-0.0938,0.126,-0.6875,-0.2188,0.126,-0.6875,0.0938,0.0635,-1.3125,0.3438,0.126,-0.6875,0.2188,0.126,-0.6875});
+   animal("armadillo",0.65,1,new double[]{-0.2092,0.0586,0.3558,0.2092,0.5607,0.5909,0,0.3135,0.4375,-0.25,0.126,-0.375,0.25,0.626,0.375,-0.1875,0.001,0.1875,-0.0625,0.1885,0.3125,-0.125,0.1885,0.25,0.0625,0.001,0.1875,0.1875,0.1885,0.3125,0.125,0.1885,0.25,-0.1875,0.001,-0.3125,-0.0625,0.1885,-0.1875,-0.125,0.1885,-0.25,0.0625,0.001,-0.3125,0.1875,0.1885,-0.1875,0.125,0.1885,-0.25});
+   animal("creeper",1.7,1,new double[]{-0.25,1.126,-0.25,0.25,1.626,0.25,0,1.126,0,-0.25,0.376,-0.125,0.25,1.126,0.125,-0.25,0.001,0.125,0,0.376,0.375,-0.125,0.376,0.25,0,0.001,0.125,0.25,0.376,0.375,0.125,0.376,0.25,-0.25,0.001,-0.375,0,0.376,-0.125,-0.125,0.376,-0.25,0,0.001,-0.375,0.25,0.376,-0.125,0.125,0.376,-0.25});
+  }
+  private static boolean overlap(double[] a,double[] b){return a[0]<b[3]&&a[3]>b[0]&&a[1]<b[4]&&a[4]>b[1]&&a[2]<b[5]&&a[5]>b[2];}
+  /**
+   * An animal's rig from its measured model at scale s. Where the model sinks the head or a leg into the body (as most
+   * do, to hide the seam), the box is cut back to just clear of it, so the boxes do not hold each other at rest; the
+   * joints stay at the model's pivots. Legs side by side are kept just apart.
+   */
+  static Rig animal(double[] d,double s,double mass){
+   double[] head=Arrays.copyOfRange(d,0,6),body=Arrays.copyOfRange(d,9,15);double[][] leg=new double[4][],hip=new double[4][];
+   for(int k=0;k<4;k++){leg[k]=Arrays.copyOfRange(d,15+k*9,21+k*9);hip[k]=Arrays.copyOfRange(d,21+k*9,24+k*9);}
+   // The head and legs keep the model's full boxes even where they sink into the body: an animal's limbs do not touch
+   // its own body (see collidesWithTorso), so a leg turns about its real hip instead of a stump hanging under it. A
+   // head that reaches down in front of the front legs (a ravager's) is cut back to in front of them.
+   for(int k=0;k<2;k++){var l=leg[k];if(!overlap(head,l))continue;double front=l[5]+.02-head[2];if(front>0&&front<(head[5]-head[2])*.6)head[2]+=front;}
+   for(int k=0;k<4;k+=2){double gap=leg[k+1][0]-leg[k][3];if(gap<.015){double out=(.015-gap)/2;leg[k][0]-=out;leg[k][3]-=out;leg[k+1][0]+=out;leg[k+1][3]+=out;}}
+   double[][] box={head,body,leg[0],leg[1],leg[2],leg[3]};double[][] joint={Arrays.copyOfRange(d,6,9),null,hip[0],hip[1],hip[2],hip[3]};
+   Vec3[] half=new Vec3[6],center=new Vec3[6],torsoAnchor=new Vec3[6],limbAnchor=new Vec3[6];
+   for(int i=0;i<6;i++){var b=box[i];center[i]=v((b[0]+b[3])/2*s,(b[1]+b[4])/2*s,(b[2]+b[5])/2*s);half[i]=v((b[3]-b[0])/2*s,(b[4]-b[1])/2*s,(b[5]-b[2])/2*s);}
+   for(int i=0;i<6;i++){if(i==1){torsoAnchor[i]=limbAnchor[i]=Vec3.ZERO;continue;}Vec3 j=v(joint[i][0]*s,joint[i][1]*s,joint[i][2]*s);torsoAnchor[i]=j.subtract(center[1]);limbAnchor[i]=j.subtract(center[i]);}
+   return new Rig(half,center,new double[]{mass*.12,mass*.6,mass*.07,mass*.07,mass*.07,mass*.07},torsoAnchor,limbAnchor,QUAD_TWIST,QUAD_SWING,false,true,false);
+  }
+  /** Whether the head and limbs collide with the torso: not for animals, whose models sink them deep into the body. */
+  public boolean collidesWithTorso(){return upright||!fitted;}
+  /** The mobs with a rig measured from their model. */
+  static Set<String> measured(){var all=new TreeSet<>(BEASTS.keySet());all.addAll(KINDS.keySet());return all;}
+  /** A known mob is built from its model's shape; anything else from its size. */
+  static Rig of(String type,double width,double height,boolean blob){
+   var beast=type==null||blob?null:BEASTS.get(type);
+   if(beast!=null)return animal(beast.shape,Math.clamp(height/beast.height*beast.scale,.05,8),Math.clamp(width*width*height/(.6*.6*1.8),.1,25));
+   var kind=type==null?null:KINDS.get(type);if(kind==null||blob)return of(width,height,blob);
+   double s=Math.clamp(height/kind.height,.1,8);return shaped(kind.shape,s,Math.clamp((width/.6)*(width/.6)*(height/1.8),.15,40));
   }
   /** Animals: a horizontal torso on four legs with the head in front. */
   static Rig quadruped(double width,double height){return quadruped(width,height,false);}
@@ -63,7 +184,7 @@ public final class PlayerRagdollEntity extends Entity implements PhysicalistBody
    half[0]=v(head,head,head);torsoAnchor[0]=v(0,body*.3,length/2);limbAnchor[0]=v(0,-head*.3,-head);center[0]=torso.add(torsoAnchor[0]).subtract(limbAnchor[0]).add(0,0,.02);
    for(int i=2;i<6;i++){double x=(i%2==0?-1:1)*(side-leg),z=(i<4?1:-1)*(length/2-leg*1.5);// A gap below the torso, as at the player's hips: a leg flush with it hit the torso as soon as it tilted and held the animal up.
     double gap=Math.min(.05,legs*.15);half[i]=v(leg,(legs-gap)/2,leg);center[i]=v(x,(legs-gap)/2,z);torsoAnchor[i]=v(x,-body/2,z);limbAnchor[i]=v(0,(legs-gap)/2+gap,0);}
-   return new Rig(half,center,new double[]{mass*.12,mass*.6,mass*.07,mass*.07,mass*.07,mass*.07},torsoAnchor,limbAnchor,new double[]{.6,0,.3,.3,.3,.3},new double[]{.8,0,1.1,1.1,1.1,1.1},false);
+   return new Rig(half,center,new double[]{mass*.12,mass*.6,mass*.07,mass*.07,mass*.07,mass*.07},torsoAnchor,limbAnchor,QUAD_TWIST,QUAD_SWING,false,false,false);
   }
   static Rig of(double width,double height){return of(width,height,false);}
   static Rig of(double width,double height,boolean blob){return blob?quadruped(width,height,true):height>=width*1.6?humanoid(width,height):quadruped(width,height);}
@@ -103,8 +224,10 @@ public final class PlayerRagdollEntity extends Entity implements PhysicalistBody
   * exact rest pose balances like a statue: two legs only until a wobble puts it to sleep, four flat feet for good. A
   * limp one starts tipping over sideways (about its facing axis); an animal already lies half on its side.
   */
+ /** Development photos (-Dphysicalist.photo.stand): ragdolls start upright in their rest pose. */
+ private static final boolean STAND=Boolean.getBoolean("physicalist.photo.stand");
  private void place(float yaw,boolean tip,Vec3 velocity,double groundY){
-  var random=level().getRandom();float side=random.nextBoolean()?1:-1;
+  tip&=!STAND;var random=level().getRandom();float side=random.nextBoolean()?1:-1;
   var turn=new Quaternionf().rotationY((float)Math.toRadians(-yaw));if(tip&&!rig.upright())turn.rotateZ(side*1.2F);
   var f=turn.transform(new org.joml.Vector3f(0,0,1));Vec3 roll=tip?new Vec3(f.x,f.y,f.z).scale(side*.07):Vec3.ZERO,c=parts.get(1).position;double lowest=Double.MAX_VALUE;
   for(var p:parts){var d=turn.transform(new org.joml.Vector3f((float)(p.position.x-c.x),(float)(p.position.y-c.y),(float)(p.position.z-c.z)));p.position=c.add(d.x,d.y,d.z);p.orientation.set(turn);p.velocity=velocity;p.angular=tip?roll.add(new Vec3(random.nextGaussian(),random.nextGaussian()*.2,random.nextGaussian()).scale(.03)):Vec3.ZERO;lowest=Math.min(lowest,CompoundCollision.bounds(p.box()).minY);}
@@ -132,7 +255,7 @@ public final class PlayerRagdollEntity extends Entity implements PhysicalistBody
    item.setDeltaMovement(v.scale(-.25).add(0,.05,0));sleeping=false;quiet=0;
   }
  }
- private void setMob(CompoundTag tag){mob=tag;rig=tag.contains("Type")?Rig.of(Math.clamp(tag.getDouble("W"),.1,6),Math.clamp(tag.getDouble("H"),.1,6),tag.getBoolean("Blob")):Rig.PLAYER;if(ready){ready=false;parts.clear();joints.clear();}if(!level().isClientSide)entityData.set(MOB,tag);}
+ private void setMob(CompoundTag tag){mob=tag;rig=tag.contains("Type")?Rig.of(tag.getString("Type"),Math.clamp(tag.getDouble("W"),.1,6),Math.clamp(tag.getDouble("H"),.1,6),tag.getBoolean("Blob")):Rig.PLAYER;if(ready){ready=false;parts.clear();joints.clear();}if(!level().isClientSide)entityData.set(MOB,tag);}
  private void ensure(){if(ready)return;ready=true;Vec3 torso=rig.center[1];for(int i=0;i<6;i++)parts.add(new RigidBodyState(position().add(rig.center[i].subtract(torso)),rig.half[i],rig.mass[i]));
   for(int i=0;i<6;i++)if(i!=1){var joint=ElasticJoint.socket(parts.get(1),parts.get(i),rig.torsoAnchor[i],rig.limbAnchor[i],COMPLIANCE[i],DAMPING[i]);double[] range=jointRange(i);joints.add(range!=null?joint.range(range):joint.limit(new Vec3(0,1,0),new Vec3(0,1,0),rig.swing[i]));}
   snapshot();
@@ -210,7 +333,7 @@ public final class PlayerRagdollEntity extends Entity implements PhysicalistBody
   long timer=PhysicsMetrics.begin();try{simulate();}finally{PhysicsMetrics.end(timer);}refresh();if(tickCount%2==0)publish();
  }
  /** Resolve invalid overlapping spawn poses without turning depenetration into velocity. */
- public void relaxInitialSelfContacts(){ensure();boolean overlap=false;for(int a=0;a<6;a++)for(int b=a+1;b<6;b++){var c=RagdollSelfCollision.contact(parts,a,b,0);if(c!=null&&c.depth()>.01)overlap=true;}if(!overlap)return;for(var joint:joints)joint.beginStep();for(int i=0;i<96;i++){for(var joint:joints)joint.solve(1);RagdollSelfCollision.project(parts);}refresh();}
+ public void relaxInitialSelfContacts(){ensure();boolean overlap=false;for(int a=0;a<6;a++)for(int b=a+1;b<6;b++){if(!RagdollSelfCollision.collides(a,b,rig.collidesWithTorso()))continue;var c=RagdollSelfCollision.contact(parts,a,b,0);if(c!=null&&c.depth()>.01)overlap=true;}if(!overlap)return;for(var joint:joints)joint.beginStep();for(int i=0;i<96;i++){for(var joint:joints)joint.solve(1);RagdollSelfCollision.project(parts,rig.collidesWithTorso());}refresh();}
  public void nativeStepFinished(boolean asleep){sleeping=asleep;refresh();if(tickCount%2==0||asleep)publish();}
  private boolean supported(){var l=(ServerLevel)level();for(var p:parts)if(l.getBlockCollisions(this,CompoundCollision.bounds(p.box()).move(0,-.025,0)).iterator().hasNext())return true;return false;}
  private final Vec3[] pinned=new Vec3[6];private final Quaternionf[] pinnedQ=new Quaternionf[6];
@@ -228,7 +351,7 @@ public final class PlayerRagdollEntity extends Entity implements PhysicalistBody
    for(var joint:joints)joint.beginStep();
    for(int iteration=0;iteration<16;iteration++){
     for(var joint:joints)joint.solve(dt);
-    RagdollSelfCollision.project(parts);
+    RagdollSelfCollision.project(parts,rig.collidesWithTorso());
     for(int i=0;i<6;i++)if(pinned[i]!=null){var p=parts.get(i);p.position=pinned[i];p.orientation.set(pinnedQ[i]);p.velocity=Vec3.ZERO;p.angular=Vec3.ZERO;}
     for(var p:parts){var box=p.box();var candidates=index.query(CompoundCollision.bounds(box).inflate(.002));PhysicsMetrics.query(candidates.size());
      for(var obstacle:candidates){var c=CompoundCollision.contact(box,obstacle);if(c==null)continue;touched=true;PhysicsMetrics.contact();p.position=p.position.add(c.normal().scale(Math.min(.2,c.depth()+.0001)));box=p.box();}
@@ -241,7 +364,7 @@ public final class PlayerRagdollEntity extends Entity implements PhysicalistBody
    }
    for(int iteration=0;iteration<8;iteration++){
     for(var joint:joints)joint.solveVelocity(1);
-    RagdollSelfCollision.velocities(parts);
+    RagdollSelfCollision.velocities(parts,rig.collidesWithTorso());
     worldVelocity(index,external);
    }
   }

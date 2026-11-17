@@ -73,6 +73,11 @@ runs {
         systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         // -Pphysicalist_photo: a row of mob ragdolls in a fresh flat world, screenshots, then quit.
         if (project.hasProperty('physicalist_photo')) systemProperty 'physicalist.photo', 'true'
+        // -Pphysicalist_photo_mobs=cow,pig,...: which mobs to line up (player for the player).
+        if (project.hasProperty('physicalist_photo_mobs')) systemProperty 'physicalist.photo.mobs', project.property('physicalist_photo_mobs')
+        if (project.hasProperty('physicalist_photo_stand')) systemProperty 'physicalist.photo.stand', 'true'
+        if (project.hasProperty('physicalist_photo_yaw')) systemProperty 'physicalist.photo.yaw', project.property('physicalist_photo_yaw')
+        if (project.hasProperty('physicalist_photo_distance'))systemProperty 'physicalist.photo.distance', project.property('physicalist_photo_distance')
         // -Pphysicalist_softphoto: the sample soft bodies (door opened, a car dropped), screenshots, then quit.
         if (project.hasProperty('physicalist_softphoto')) systemProperty 'physicalist.softphoto', 'true'
     }

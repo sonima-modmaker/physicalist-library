@@ -59,25 +59,33 @@ public final class RagdollPhotoBooth {
                 var ground = player.blockPosition();
                 player.getAbilities().flying = true;
                 player.onUpdateAbilities();
-                player.teleportTo(level, ground.getX() + .5, ground.getY() + 2.2, ground.getZ() - 4.5, 0, 18);
+                double back = Double.parseDouble(System.getProperty("physicalist.photo.distance", "9"));
+                player.teleportTo(level, ground.getX() + .5, ground.getY() + .6 + back * .18, ground.getZ() + 4.5 - back, 0, 18);
                 EntityType<?>[] types = {EntityType.VILLAGER, EntityType.VILLAGER, EntityType.VILLAGER, EntityType.WANDERING_TRADER, EntityType.WITCH, EntityType.PILLAGER, EntityType.ZOMBIE, EntityType.SHEEP, EntityType.PLAYER};
+                String mobs = System.getProperty("physicalist.photo.mobs", "");
+                if (!mobs.isBlank()) types = java.util.Arrays.stream(mobs.split(",")).map(String::trim)
+                        .map(id -> net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.get(net.minecraft.resources.ResourceLocation.parse(id.contains(":") ? id : "minecraft:" + id)))
+                        .toArray(EntityType<?>[]::new);
                 var professions = new net.minecraft.world.entity.npc.VillagerProfession[]{net.minecraft.world.entity.npc.VillagerProfession.FARMER, net.minecraft.world.entity.npc.VillagerProfession.LIBRARIAN, net.minecraft.world.entity.npc.VillagerProfession.ARMORER};
                 var biomes = new net.minecraft.world.entity.npc.VillagerType[]{net.minecraft.world.entity.npc.VillagerType.PLAINS, net.minecraft.world.entity.npc.VillagerType.DESERT, net.minecraft.world.entity.npc.VillagerType.SNOW};
                 for (int i = 0; i < types.length; i++) {
-                    double x = ground.getX() + .5 + (i - 4) * 2, z = ground.getZ() + 4.5;
+                    double x = ground.getX() + .5 + (i - (types.length - 1) / 2.0) * 2, z = ground.getZ() + 4.5;
                     var doll = dev.physicalist.PhysicalistContent.PLAYER_RAGDOLL.get().create(level);
                     if (types[i] == EntityType.PLAYER) {
                         player.setYBodyRot(180);
                         doll.initialize(player, new net.minecraft.world.phys.Vec3(x, ground.getY() + 1.15, z));
                     } else {
                         var mob = types[i].create(level);
-                        mob.moveTo(x, ground.getY() + .05, z, 180, 0);
-                        if (mob instanceof net.minecraft.world.entity.LivingEntity living) living.yBodyRot = 180;
+                        float yaw = Float.parseFloat(System.getProperty("physicalist.photo.yaw", "180"));
+                        mob.moveTo(x, ground.getY() + .05, z, yaw, 0);
+                        if (mob instanceof net.minecraft.world.entity.LivingEntity living) living.yBodyRot = yaw;
                         if (mob instanceof net.minecraft.world.entity.npc.Villager villager)
-                            villager.setVillagerData(new net.minecraft.world.entity.npc.VillagerData(biomes[i], professions[i], 2));
+                            villager.setVillagerData(new net.minecraft.world.entity.npc.VillagerData(biomes[i % 3], professions[i % 3], 2));
                         doll.initialize(mob);
                         mob.discard();
                     }
+                    // -Dphysicalist.photo.stand: every limb frozen where it starts, to see the rest pose against the model.
+                    if (Boolean.getBoolean("physicalist.photo.stand")) for (int part = 0; part < 6; part++) dev.physicalist.PhysicalistFreeze.freeze(doll, part);
                     level.addFreshEntity(doll);
                 }
                 // A real farmer to compare the ragdolls' clothes with.

@@ -246,6 +246,8 @@ public final class NativeWorld implements AutoCloseable {
   // s[11]: joint friction (1/s), a little muscle tone so free limbs do not rattle against their stops; a broken one
   // flops more freely.
   if(range!=null){s[18]=1;System.arraycopy(range,0,s,19,6);s[11]=doll.boneBroken(i)?.4:1.5;}
+  // s[16]: no contacts across the joint. An animal's model sinks its legs and head deep into the body.
+  if(!rig.collidesWithTorso())s[16]=1;
   return s;
  }
  public boolean simulates(Entity entity){for(var b:bindings.values())if(b.source.owner()==entity&&b.id!=0&&!b.paused&&b.lastSeen==frame)return true;return false;}

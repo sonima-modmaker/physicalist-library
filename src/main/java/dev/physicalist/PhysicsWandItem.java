@@ -121,8 +121,10 @@ public final class PhysicsWandItem extends Item {
         PhysicsBody body = PhysicalistBodies.find(entity);
         if (body == null) return false;
         var data = player.getPersistentData();
-        boolean was = PhysicalistFreeze.frozen(entity);
-        PhysicalistFreeze.unfreeze(entity);
+        // A ragdoll lets go only of the limb taken: its other frozen limbs stay pinned.
+        int taken = entity instanceof PlayerRagdollEntity ? Math.clamp(hit.part(), 0, 5) : -1;
+        boolean was = taken >= 0 ? PhysicalistFreeze.frozen(entity, taken) : PhysicalistFreeze.frozen(entity);
+        PhysicalistFreeze.unfreeze(entity, taken);
         Quaternionf frame;
         Vec3 origin;
         int part;
