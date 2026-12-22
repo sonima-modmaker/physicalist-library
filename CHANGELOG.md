@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.20.2 — mob ragdolls with full-length limbs
+
+- **Full-length limbs.** Mob legs and heads keep the length of the mob's model and swing from the model's own pivots,
+  so they no longer look trimmed or stretched.
+- **Llamas and rabbits** render with their own models instead of player-skin boxes.
+- **Wand:** taking hold of a frozen ragdoll limb unfreezes only that limb.
+
+## 0.20.1 — steady wings, walkable planes, no physics TPS drops
+
+- **Wings hold.** Wings and tailplanes keep the fuselage's shape in flight; a real crash can still tear them off.
+- **Walk on soft bodies.** You can stand and walk on a plane (or any soft body) on any terrain.
+- **Deleter** now removes soft bodies too.
+- **No TPS drops from physics.** The server never waits for the physics thread: when the scene is overloaded, physics
+  slows down instead of the game.
+- **Piles settle.** Air torques fade out at low speed and tiny velocity nudges no longer wake bodies.
+- **Wand** no longer forces a synchronous physics step while holding something.
+- Fixed a crash rendering a chain without links.
+
 ## 0.20.0 — anatomical joints, broken bones, a wand that grabs anywhere
 
 - **No more balance.** Ragdolls are always limp (active ragdolls, bots, walking and get-ups are gone).
